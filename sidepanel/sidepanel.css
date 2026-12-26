@@ -4,6 +4,21 @@
 
 @import url('../styles/common.css');
 
+.insert-gif-dialog {
+  margin: auto;
+  width: min(420px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--color-divider);
+  border-radius: 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+}
+
+.insert-gif-dialog::backdrop { background: rgb(15 23 42 / 35%); }
+.insert-gif-dialog h2 { font-size: 16px; }
+.insert-gif-dialog p:not(:empty) { margin-top: 8px; }
+.insert-gif-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
 /* ============================================================================
    RESET & BASE
    ============================================================================ */

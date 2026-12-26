@@ -72,6 +72,9 @@
 
     const blob = new Blob([recorder.encoder.finish()], { type: 'image/gif' });
     if (blob.size < 100) throw new Error('没有捕获到可生成 GIF 的画面');
+    await smartPagesLocalMedia.set(LATEST_RECORDED_GIF_KEY, blob).catch(error => {
+      console.warn('[SmartPages:GIF] Could not keep the recording for document insertion:', error);
+    });
     const blobUrl = URL.createObjectURL(blob);
     const result = await chrome.runtime.sendMessage({ type: 'GIF_RECORDER_DOWNLOAD', blobUrl });
     // chrome.downloads has consumed the Blob URL before its response resolves.

@@ -100,7 +100,7 @@
     const statusText = {
       available: isEn ? 'Screenshot included' : '截图将随文档输出',
       hidden: isEn ? 'Screenshot hidden' : '截图已隐藏',
-      missing: isEn ? 'No screenshot' : '无截图'
+      missing: this._getMissingScreenshotText(step)
     }[status];
     const children = [
       createElement('span', { className: `step-screenshot-status ${status}`, textContent: statusText })
@@ -113,6 +113,12 @@
       }));
     }
     return createElement('div', { className: 'step-screenshot-preview' }, children);
+  }
+
+  _getMissingScreenshotText(step) {
+    const isEn = this.language === 'en-US';
+    if (step.screenshotOmitted) return isEn ? 'Screenshot could not be saved' : '截图未能保存';
+    return isEn ? 'No screenshot' : '无截图';
   }
 
   _getStepEditableAction(step) {

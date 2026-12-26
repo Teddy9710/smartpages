@@ -50,7 +50,10 @@ class SidePanelManager {
     this.isOptimizing = false;
     this.documentApi = new DocumentApi();
     this.cloudDocuments = new CloudDocumentProvider();
-    this.localDrafts = new LocalDocumentDraftStore();
+    this.localDrafts = new LocalDocumentDraftStore({
+      storage: smartPagesLocalMedia,
+      legacyStorage: new ChromeLocalStore()
+    });
     this.localDocuments = new LocalDirectoryDocumentStore();
     this.localDocumentState = { fileName: null, dirty: true };
     this.documentNavigationStack = [];
@@ -110,6 +113,7 @@ class SidePanelManager {
     this._bindButton('btn-retry', () => this.retry());
     this._bindButton('btn-preview', () => this.switchToPreview());
     this._bindButton('btn-edit', () => this.switchToEdit());
+    this._bindGifInsertion();
     this._bindButton('btn-copy', () => this.copyDocument());
     this._bindButton('btn-copy-export', () => this.copyDocument());
     this._bindButton('btn-more-tools', event => this.toggleToolbarMenu(event));
@@ -746,6 +750,11 @@ class SidePanelManager {
     setButton('#btn-generate', text.generate);
     setButton('#btn-preview', text.preview);
     setButton('#btn-edit', text.edit);
+    setButton('#btn-insert-gif', isEn ? 'Insert GIF' : '插入动图');
+    set('#insert-gif-title', isEn ? 'Insert GIF' : '插入动图');
+    setButton('#btn-insert-recent-gif', isEn ? 'Insert latest recording' : '插入最近录制');
+    setButton('#btn-choose-gif', isEn ? 'Choose GIF file' : '选择 GIF 文件');
+    setButton('#btn-cancel-insert-gif', isEn ? 'Cancel' : '取消');
     setButton('#btn-ai-optimize', text.optimize);
     setButton('#btn-revert-optimization', text.revert);
     setButton('#btn-copy', text.copy);
@@ -1010,6 +1019,7 @@ class SidePanelManager {
 
   _renderDocument(content) {
     const format = this._getOutputFormat();
+    document.getElementById('btn-insert-gif')?.classList.toggle('hidden', format === 'text');
     if (format === 'html') {
       this._renderHtml(content);
     } else if (format === 'text') {
@@ -1172,13 +1182,14 @@ class SidePanelManager {
       if (!this.originalBeforeOptimization) {
         this.originalBeforeOptimization = currentContent;
       }
+      const { text: optimizationContent, attachments: gifAttachments } = this._extractGifAttachments(currentContent);
 
       const request = buildModelApiRequest(
         config,
         this._sanitizePromptForModel(
           this._limitPromptForModel(
             this._buildOptimizationPrompt(
-              this._limitPromptForModel(this._prepareContentForModel(currentContent), config.maxInputTokens),
+              this._limitPromptForModel(this._prepareContentForModel(optimizationContent), config.maxInputTokens),
               instruction
             ),
             config.maxInputTokens
@@ -1210,7 +1221,9 @@ class SidePanelManager {
       );
       if (!optimized) throw new ExtensionError('AI没有返回优化后的文档', 'EMPTY_RESPONSE');
 
-      this._setEditorContent(this._injectScreenshots(optimized, this._getOutputFormat(config)));
+      const outputFormat = this._getOutputFormat(config);
+      const restored = this._restoreGifAttachments(optimized, gifAttachments, outputFormat);
+      this._setEditorContent(this._injectScreenshots(restored, outputFormat));
       this._setRevertVisible(true);
       this.switchToPreview();
       this.closeOptimizeDialog(true);
@@ -1246,6 +1259,7 @@ ${instruction}
 Hard requirements:
 - Output only the complete improved ${englishFormatName} document. Do not include explanations or conversational text.
 - Preserve all screenshot references and [Screenshot N] / [截图N] placeholders. Do not delete, renumber, or rewrite image links.
+- Keep every SMARTPAGES_GIF_ATTACHMENT marker as plain text at the matching location so the editor can restore its animation.
 - To keep the request compact, original screenshot images may have been replaced with placeholders. Keep those placeholders so the app can restore the real screenshots after the response.
 - Keep factual boundaries. Do not invent account numbers, amounts, order IDs, API return values, or other details that cannot be inferred from the original document.
 - You may restructure the document, clarify wording, add necessary background, add notes, and add FAQs.
@@ -1264,6 +1278,7 @@ ${instruction}
 硬性要求：
 - 只输出优化后的完整 ${formatName} 文档，不要输出解释或对话。
 - 保留原文中的所有截图引用或 [截图N] 占位符，不要删除、重编号或改写图片链接。
+- 将每个 SMARTPAGES_GIF_ATTACHMENT 标记作为普通文本保留在对应位置，编辑器会用它恢复动图。
 - 为避免请求过长，原文中的截图图片可能已被压缩为 [截图N] 占位符；输出时必须保留这些占位符，系统会在返回后自动恢复真实截图。
 - 保留事实边界，不要编造具体账号、金额、订单号、接口返回值等无法从原文判断的信息。
 - 可以重排结构、补充说明、改写措辞、增加注意事项和常见问题。

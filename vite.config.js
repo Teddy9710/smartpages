@@ -8,8 +8,13 @@ const projectRoot = resolve(__dirname);
 const copyTargets = [
   // Root files
   { src: 'manifest.json', dest: '.' },
+  // Package the runtime icons listed in the manifest.
+  ...[16, 32, 48, 128].map(size => ({
+    src: `icons/icon${size}.png`,
+    dest: 'icons',
+    rename: { stripBase: 1 }
+  })),
   // Static directories (copy as-is)
-  { src: 'icons', dest: '.' },
   { src: 'libs', dest: '.' },
   { src: 'styles', dest: '.' },
   { src: 'skills', dest: '.' },

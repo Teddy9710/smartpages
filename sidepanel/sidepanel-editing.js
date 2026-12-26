@@ -1,5 +1,121 @@
 /** Side panel editing behavior. Loaded before sidepanel.js. */
 (globalThis.SmartPagesSidePanelModules ||= []).push(class {
+  _bindGifInsertion() {
+    const dialog = document.getElementById('insert-gif-dialog');
+    const file = document.getElementById('insert-gif-file');
+    this._bindButton('btn-insert-gif', () => this._openGifInsertion(dialog));
+    this._bindButton('btn-insert-recent-gif', () => this._insertGif(this.gifInsertion?.recent, dialog));
+    this._bindButton('btn-choose-gif', () => file.click());
+    this._bindButton('btn-cancel-insert-gif', () => dialog.close());
+    const handleFile = () => {
+      const selected = file.files[0];
+      file.value = '';
+      if (selected) this._insertGif(selected, dialog);
+    };
+    const handleClose = () => { if (!dialog.open) this.gifInsertion = null; };
+    file.addEventListener('change', handleFile);
+    dialog.addEventListener('close', handleClose);
+    this.cleanupFunctions.push(() => file.removeEventListener('change', handleFile));
+    this.cleanupFunctions.push(() => dialog.removeEventListener('close', handleClose));
+  }
+
+  async _openGifInsertion(dialog) {
+    if (dialog.open || this._getOutputFormat() === 'text') return;
+    const editor = document.getElementById('markdown-editor');
+    const preview = document.getElementById('markdown-preview');
+    const inPreview = document.getElementById('preview-pane').classList.contains('active');
+    this._ensureEditorContentFresh();
+    const selection = window.getSelection();
+    const current = inPreview && selection?.rangeCount ? selection.getRangeAt(0) : null;
+    let range = null;
+    if (inPreview) {
+      range = current && preview.contains(current.commonAncestorContainer) ? current.cloneRange() : document.createRange();
+      if (!current || !preview.contains(current.commonAncestorContainer)) range.selectNodeContents(preview);
+      range.collapse(false);
+    }
+
+    const context = { editor, preview, range, offset: editor.selectionEnd, content: editor.value };
+    this.gifInsertion = context;
+    const recentButton = document.getElementById('btn-insert-recent-gif');
+    const status = document.getElementById('insert-gif-status');
+    recentButton.disabled = true;
+    document.getElementById('btn-choose-gif').disabled = false;
+    status.textContent = '';
+    dialog.showModal();
+    const latest = await smartPagesLocalMedia.get(LATEST_RECORDED_GIF_KEY).catch(() => null);
+    if (!dialog.open || this.gifInsertion !== context) return;
+    context.recent = latest;
+    recentButton.disabled = !latest || !!context.inserting;
+    if (!latest && !context.inserting) {
+      status.textContent = this.language === 'en-US' ? 'No recent recording. Choose a GIF file.' : '暂无最近录制，可选择 GIF 文件。';
+    }
+  }
+
+  async _insertGif(blob, dialog) {
+    const context = this.gifInsertion;
+    if (!blob || !context || context.inserting) return;
+    const recentButton = document.getElementById('btn-insert-recent-gif');
+    const fileButton = document.getElementById('btn-choose-gif');
+    const status = document.getElementById('insert-gif-status');
+    const isEn = this.language === 'en-US';
+    context.inserting = recentButton.disabled = fileButton.disabled = true;
+    status.textContent = isEn ? 'Reading GIF…' : '正在读取动图…';
+    try {
+      const signature = await blob.slice(0, 6).text();
+      if (signature !== 'GIF87a' && signature !== 'GIF89a') {
+        status.textContent = isEn ? 'Choose a valid GIF file.' : '请选择有效的 GIF 文件。';
+        return;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob.slice(0, blob.size, 'image/gif'));
+      });
+      if (this.gifInsertion !== context || !dialog.open) return;
+      if (context.editor.value !== context.content) {
+        status.textContent = isEn ? 'The document changed. Reopen Insert GIF to choose a new position.' : '文档已更改，请重新打开「插入动图」选择位置。';
+        return;
+      }
+      const image = document.createElement('img');
+      image.src = dataUrl;
+      image.alt = isEn ? 'Recorded demonstration' : '操作演示';
+      if (context.range) {
+        context.range.insertNode(image);
+        this._attachImageEditing(context.preview);
+        this._syncPreviewToEditor();
+      } else {
+        const snippet = this._getOutputFormat() === 'html' ? image.outerHTML : this._nodeToMarkdown(image);
+        context.editor.setRangeText(`\n\n${snippet}\n\n`, context.offset, context.offset, 'end');
+        this._updatePreview(context.editor.value);
+      }
+      this._markLocalDocumentDirty();
+      this._markCloudDocumentDirty();
+      this._saveDraftDebounced();
+      dialog.close();
+      if (context.range) {
+        context.preview.focus();
+        const afterImage = document.createRange();
+        afterImage.setStartAfter(image);
+        afterImage.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(afterImage);
+      } else {
+        context.editor.focus();
+      }
+    } catch (error) {
+      console.warn('[SmartPages:GIF] Could not insert GIF:', error);
+      if (this.gifInsertion === context) status.textContent = isEn ? 'Could not insert GIF. Try again.' : '动图插入失败，请重试。';
+    } finally {
+      context.inserting = false;
+      if (this.gifInsertion === context) {
+        recentButton.disabled = !context.recent;
+        fileButton.disabled = false;
+      }
+    }
+  }
+
   static getAutoHighlightRect(point, image) {
     const imageWidth = Math.max(0, image?.naturalWidth || 0);
     const imageHeight = Math.max(0, image?.naturalHeight || 0);
@@ -93,6 +209,10 @@
     const assignedHistoryIds = new Set();
     root.querySelectorAll('img').forEach((img, index) => {
       if (!img.getAttribute('src')) return;
+      if (/^data:image\/gif;/i.test(img.getAttribute('src'))) {
+        img.contentEditable = 'false';
+        return;
+      }
       const history = this._ensureImageEditHistory(img, assignedHistoryIds);
       assignedHistoryIds.add(history.id);
       img.dataset.originalSrc = history.states[0].src;

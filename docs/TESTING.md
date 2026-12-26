@@ -4,7 +4,7 @@
 
 ### 1.1 生成图标文件
 
-插件需要图标才能正常加载。使用以下方法：
+正常构建会从仓库复制扩展需要的四个图标。只有需要重新生成图标时才使用以下步骤：
 
 ```bash
 # 在浏览器中打开这个文件
@@ -52,7 +52,7 @@ ls -la icons/
 2. 地址栏输入：`chrome://extensions/`
 3. 打开右上角的"开发者模式"开关
 4. 点击"加载已解压的扩展程序"
-5. 选择项目根目录（`D:\plugins\smartpages`）
+5. 在项目根目录运行 `npm run build`，然后选择构建生成的 `dist/` 目录
 6. 确认插件成功加载（工具栏出现图标）
 
 ### 2.2 在Edge中加载
@@ -61,7 +61,7 @@ ls -la icons/
 2. 地址栏输入：`edge://extensions/`
 3. 打开左下角的"开发人员模式"开关
 4. 点击"加载解压缩的扩展"
-5. 选择项目根目录
+5. 在项目根目录运行 `npm run build`，然后选择构建生成的 `dist/` 目录
 6. 确认加载成功
 
 ### 2.3 验证加载成功
@@ -459,15 +459,16 @@ find . -name "*.js" -not -path "./node_modules/*" | xargs wc -l
 
 ## Browser smoke test
 
-The extension smoke test loads the built MV3 extension in Chromium and checks the popup, settings page, and visible API-key feedback without calling a real model provider.
+The extension smoke test runs in CI and checks the popup, settings feedback, and the MV3 service worker. It also records a click and screenshot, sends the recorded step to a simulated model, and verifies the generated Markdown and the exported ZIP with its linked screenshot. The fixture and model responses run inside Playwright and require no API key.
 
-Install Playwright separately for local browser testing, then run:
+For local browser testing, install the same Playwright version used by CI:
 
 ```powershell
-npm install --save-dev playwright
+npm install --no-save --package-lock=false playwright@1.62.0
+npx playwright install chromium
 npm run build
 npm run test:browser
 ```
 
-If Playwright is installed outside the project, set `NODE_PATH` to its `node_modules` directory. Set `SMARTPAGES_CHROME_PATH` when Chrome is not installed in the default location.
+If Playwright is installed outside the project, set `NODE_PATH` to its `node_modules` directory. To use an existing Chromium executable, set `SMARTPAGES_CHROME_PATH` to its full path.
 

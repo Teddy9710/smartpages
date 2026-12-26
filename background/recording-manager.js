@@ -12,6 +12,8 @@ const MAX_SCREENSHOT_HEIGHT = 1440;
 const COMPRESSED_SCREENSHOT_QUALITY = 0.9;
 const SCREENSHOT_CAPTURE_MIN_INTERVAL_MS = 600;
 const SCREENSHOT_CAPTURE_QUOTA_RETRY_LIMIT = 2;
+// Leave room for step metadata when sending the full session through extension messaging.
+const MAX_RECORDING_SCREENSHOT_BYTES = 32 * 1024 * 1024;
 
 /**
  * Manages the recording session lifecycle
@@ -35,6 +37,11 @@ class RecordingManager {
 
     /** @type {boolean} */
     this._hydrated = false;
+    this._hydration = null;
+    this._recordingStore = typeof indexedDB === 'undefined' ? null : new RecordingStore();
+    this._savedSessionId = undefined;
+    this._stateWrites = Promise.resolve();
+    this._hasLegacyRecording = false;
 
     /** @type {Promise<void>} */
     this._screenshotCaptureQueue = Promise.resolve();
@@ -45,9 +52,20 @@ class RecordingManager {
 
   async ensureHydrated() {
     if (this._hydrated) return;
+    this._hydration ||= this._restoreState().finally(() => { this._hydration = null; });
+    await this._hydration;
+  }
+
+  async _restoreState() {
     try {
-      const result = await storagePromise('local', 'get', [RECORDING_STORAGE_KEY]);
-      const saved = result?.[RECORDING_STORAGE_KEY];
+      let saved = await this._recordingStore?.load();
+      if (saved) {
+        this._savedSessionId = saved.currentSession?.sessionId ?? null;
+      } else {
+        const result = await storagePromise('local', 'get', [RECORDING_STORAGE_KEY]);
+        saved = result?.[RECORDING_STORAGE_KEY];
+        this._hasLegacyRecording = Boolean(saved);
+      }
       if (saved) {
         this.state = saved.state || RecordingState.IDLE;
         this.currentSession = saved.currentSession || null;
@@ -55,9 +73,9 @@ class RecordingManager {
       }
     } catch (error) {
       console.warn('[Scribe:Background] Failed to restore recording state:', error);
-    } finally {
-      this._hydrated = true;
+      if (this._recordingStore) throw error;
     }
+    this._hydrated = true;
   }
 
   /**
@@ -106,6 +124,7 @@ class RecordingManager {
 
     // Stop content script listening
     await this._stopContentScriptListening();
+    await this._screenshotCaptureQueue;
     await this._persistState();
 
     this._notifyStateChanged();
@@ -266,14 +285,49 @@ class RecordingManager {
     };
   }
 
-  async _persistState() {
+  async _persistState(screenshotIndex) {
     const savedState = {
       state: this.state,
       currentSession: this.currentSession,
       tabId: this.tabId,
       updatedAt: Date.now()
     };
+    if (!this._recordingStore) {
+      await this._persistLegacyState(savedState);
+      return;
+    }
 
+    const sessionId = savedState.currentSession?.sessionId ?? null;
+    const steps = savedState.currentSession?.steps || [];
+    const images = [];
+    if (savedState.currentSession) {
+      savedState.currentSession = {
+        ...savedState.currentSession,
+        steps: steps.map(({ screenshot, ...step }, index) => {
+          if (screenshot) images.push({ index, screenshot });
+          return step;
+        })
+      };
+    }
+    const write = this._stateWrites.then(async () => {
+      const replaceScreenshots = this._savedSessionId !== sessionId;
+      const screenshots = replaceScreenshots ? images : images.filter(image => image.index === screenshotIndex);
+      await this._recordingStore.save(savedState, screenshots, replaceScreenshots);
+      this._savedSessionId = sessionId;
+      if (this._hasLegacyRecording) {
+        try {
+          await storagePromise('local', 'remove', RECORDING_STORAGE_KEY);
+          this._hasLegacyRecording = false;
+        } catch (error) {
+          console.warn('[Scribe:Background] Failed to remove migrated recording state:', error);
+        }
+      }
+    });
+    this._stateWrites = write.catch(() => {});
+    await write;
+  }
+
+  async _persistLegacyState(savedState) {
     try {
       await storagePromise('local', 'set', {
         [RECORDING_STORAGE_KEY]: savedState
@@ -283,7 +337,7 @@ class RecordingManager {
       await storagePromise('local', 'set', {
         [RECORDING_STORAGE_KEY]: {
           ...savedState,
-          currentSession: this._createLightweightSession(this.currentSession),
+          currentSession: this._createLightweightSession(savedState.currentSession),
           screenshotStorageLimited: true
         }
       });
@@ -407,10 +461,9 @@ class RecordingManager {
   }
 
   async resumeRecordingInTab(tabId, tab = null) {
-    await this.ensureHydrated();
-    if (this.state !== RecordingState.RECORDING || this.tabId !== tabId) return;
-
     try {
+      await this.ensureHydrated();
+      if (this.state !== RecordingState.RECORDING || this.tabId !== tabId) return;
       const currentTab = tab?.url ? tab : await chrome.tabs.get(tabId);
       if (!currentTab?.url || isRestrictedUrl(currentTab.url)) return;
 
@@ -468,14 +521,6 @@ class RecordingManager {
     const canCapture = () => isCurrentCapture() && this.state === RecordingState.RECORDING;
     try {
       if (!canCapture()) return;
-      // Check storage space before capturing
-      const usage = await chrome.storage.local.getBytesInUse();
-      if (usage > STORAGE_WARNING_THRESHOLD) {
-        console.warn('[Scribe:Background] Storage space running low:', (usage / 1024 / 1024).toFixed(2), 'MB');
-        showNotification('存储空间不足', '录制数据接近存储上限，请及时保存并清理旧数据');
-        return;
-      }
-
       if (canCapture() && tabId != null) {
         const rawScreenshot = await this._captureVisibleTabWithQuotaRetry(tabId, canCapture);
         if (!rawScreenshot || !isCurrentCapture()) return;
@@ -483,8 +528,24 @@ class RecordingManager {
 
         // Only assign if step still exists (prevents race conditions)
         if (isCurrentCapture()) {
+          const budget = this._recordingStore ? MAX_RECORDING_SCREENSHOT_BYTES : STORAGE_WARNING_THRESHOLD;
+          if (this._getScreenshotBytes() + screenshot.length > budget) {
+            step.screenshotOmitted = true;
+            await this._persistState();
+            return;
+          }
           step.screenshot = screenshot;
-          await this._persistState();
+          delete step.screenshotOmitted;
+          try {
+            await this._persistState(stepIndex);
+          } catch (error) {
+            if (isCurrentCapture()) {
+              delete step.screenshot;
+              step.screenshotOmitted = true;
+              await this._persistState();
+            }
+            throw error;
+          }
         }
       }
     } catch (error) {
@@ -595,12 +656,20 @@ class RecordingManager {
   }
 
   async getStorageUsage() {
-    const bytes = await chrome.storage.local.getBytesInUse();
+    const localBytes = await chrome.storage.local.getBytesInUse();
+    const screenshotBytes = this._recordingStore && !this._hasLegacyRecording
+      ? this._getScreenshotBytes()
+      : 0;
+    const bytes = localBytes + screenshotBytes;
     return {
       bytes,
       mb: Number((bytes / 1024 / 1024).toFixed(2)),
       warningThreshold: STORAGE_WARNING_THRESHOLD
     };
+  }
+
+  _getScreenshotBytes() {
+    return (this.currentSession?.steps || []).reduce((total, step) => total + (step.screenshot?.length || 0), 0);
   }
 
   async clearRecordingCache() {
@@ -611,7 +680,9 @@ class RecordingManager {
     this.state = RecordingState.IDLE;
     this.currentSession = null;
     this.tabId = null;
+    if (this._recordingStore) await this._persistState();
     await storagePromise('local', 'remove', RECORDING_STORAGE_KEY);
+    this._hasLegacyRecording = false;
     this._notifyStateChanged();
     return { success: true };
   }

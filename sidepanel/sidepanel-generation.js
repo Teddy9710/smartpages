@@ -143,7 +143,7 @@
         '输出格式要求：',
         '- 最终只输出 Markdown 文档，不要输出解释、寒暄或代码块围栏。',
         '- 如果参考文档是 HTML，只学习它的层级、组件、表格、列表和提示块表达，并转换为 Markdown 结构。',
-        '- 保留每个录制步骤对应的 [截图N] 占位或图片引用。'
+        '- 保留录制中实际提供的截图引用，沿用原编号。'
       ],
       html: [
         '输出格式要求：',
@@ -376,7 +376,7 @@
 ## 操作流程
 按步骤编号输出。每步格式为：
 ### 步骤N：动作名称
-一句话说明怎么操作；如果有必要，再补一句成功后的页面变化。步骤末尾保留 [截图N]。
+一句话说明怎么操作；如录制中有可确认的页面变化，再补一句说明。有截图引用时把它放在对应步骤末尾。
 不要拆成“操作目标、具体操作、页面反馈、判断标准”等固定字段。
 登录、输入密码、点击提交这类常规步骤要简短，不要解释密码框、眼睛图标、按钮颜色等常识。
 ## 结果确认
@@ -393,7 +393,7 @@
 ## 准备工作
 列出账号、权限、浏览器、示例数据等准备事项。
 ## 分步教学
-按录制步骤展开，每步包含：本步操作、必要说明、[截图N]。不要机械拆成过多字段。
+按录制步骤展开，写明本步操作、必要说明和已有截图引用。不要机械拆成过多字段。
 ## 练习建议
 给出 2-3 个读者可自行尝试的变体操作。
 ## 小结
@@ -421,7 +421,7 @@
 ## 环境信息
 根据上下文列出页面地址、浏览器插件录制来源、时间如未知则写“未记录”。
 ## 复现步骤
-按录制步骤展开，每步包含操作、必要的页面反馈和 [截图N]。
+按录制步骤展开，写明操作、已观察到的页面反馈及已有截图引用。
 ## 预期结果
 说明正常情况下应该发生什么。
 ## 实际结果
@@ -512,6 +512,30 @@
         return this._getScreenshotMarkerFromAlt(altMatch?.[2] || '') || nextMarker();
       })
       .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi, '[图片内容已省略]');
+  }
+
+  _extractGifAttachments(content) {
+    const attachments = [];
+    const pattern = /!\[[^\]\r\n]*\]\(data:image\/gif;base64,[a-z0-9+/=]+\)|<img\b[^>]*\bsrc=["']data:image\/gif;base64,[a-z0-9+/=]+["'][^>]*>/gi;
+    const text = content.replace(pattern, image => {
+      const marker = `SMARTPAGES_GIF_ATTACHMENT_${attachments.length + 1}_END`;
+      attachments.push({ marker, image });
+      return marker;
+    });
+    return { text, attachments };
+  }
+
+  _restoreGifAttachments(content, attachments, format) {
+    const missing = [];
+    for (const { marker, image } of attachments) {
+      if (content.includes(marker)) content = content.replaceAll(marker, () => image);
+      else missing.push(image);
+    }
+    if (!missing.length) return content;
+    const additions = `\n\n${missing.join('\n\n')}\n`;
+    return format === 'html' && /<\/body>/i.test(content)
+      ? content.replace(/<\/body>/i, close => additions + close)
+      : content + additions;
   }
 
   _sanitizePromptForModel(content) {

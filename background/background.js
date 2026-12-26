@@ -15,6 +15,7 @@ importScripts(
   '../utils/common.js',
   '../workflow/schema.js',
   'agent-bridge-client.js',
+  'recording-store.js',
   'recording-manager.js',
   'document-handlers.js',
   'workflow-run-manager.js',
@@ -257,6 +258,7 @@ async function handleWorkflowMessage(message) {
  * @returns {Promise<Object>} Response object
  */
 async function handleRecordingMessage(message, sender) {
+  await recordingManager.ensureHydrated();
   switch (message.type) {
     case 'GET_RECORDING_STATE':
       return recordingManager.getState();
@@ -391,6 +393,7 @@ self.addEventListener('unhandledrejection', (event) => {
  * @typedef {Object} Step
  * @property {string} type - Step type ('click', 'navigate', etc.)
  * @property {number} timestamp - Step timestamp
+ * @property {boolean} [screenshotOmitted] - The screenshot could not be persisted
  * @property {string} [selector] - Element selector
  * @property {string} [tagName] - Element tag name
  * @property {string} [text] - Element text content

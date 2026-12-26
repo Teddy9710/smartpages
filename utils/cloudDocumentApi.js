@@ -98,6 +98,7 @@
   class LocalDocumentDraftStore {
     constructor(options = {}) {
       this.storage = options.storage || new ChromeLocalStore();
+      this.legacyStorage = options.legacyStorage;
       this.key = options.key || LOCAL_DRAFT_KEY;
       this.now = options.now || (() => Date.now());
     }
@@ -116,11 +117,12 @@
     }
 
     async load() {
-      const value = await this.storage.get(this.key);
+      const value = await this.storage.get(this.key) ?? await this.legacyStorage?.get(this.key);
       return value && typeof value.content === 'string' ? value : null;
     }
 
     async clear() {
+      await this.legacyStorage?.remove(this.key);
       await this.storage.remove(this.key);
     }
   }

@@ -117,6 +117,7 @@
           </button>
         </div>
         <div class="toolbar-divider" aria-hidden="true"></div>
+        <button id="btn-insert-gif" class="btn-tool" type="button" aria-haspopup="dialog">插入动图</button>
         <button id="btn-ai-optimize" class="btn-tool btn-tool-primary" title="AI优化文档">
           <span class="icon icon-ai" aria-hidden="true">AI</span> 优化
         </button>
@@ -393,7 +394,18 @@
   </div>
 
   <script src="../libs/marked.min.js"></script>
+  <dialog id="insert-gif-dialog" class="insert-gif-dialog" aria-labelledby="insert-gif-title">
+    <h2 id="insert-gif-title">插入动图</h2>
+    <p id="insert-gif-status" role="status"></p>
+    <div class="insert-gif-actions">
+      <button id="btn-insert-recent-gif" class="btn btn-primary" type="button" disabled>插入最近录制</button>
+      <button id="btn-choose-gif" class="btn btn-secondary" type="button">选择 GIF 文件</button>
+      <button id="btn-cancel-insert-gif" class="btn btn-secondary" type="button" autofocus>取消</button>
+    </div>
+    <input id="insert-gif-file" type="file" accept=".gif,image/gif" hidden>
+  </dialog>
   <script src="../utils/common.js"></script>
+  <script src="../utils/localMediaStore.js"></script>
   <script src="../utils/documentParsers.js"></script>
   <script src="../utils/documentUpload.js"></script>
   <script src="../utils/documentApi.js"></script>

@@ -205,6 +205,32 @@ const { RecordingManager, sandbox } = loadRecordingManager();
   ]);
   assert.equal(screenshotManager.currentSession.steps[0].screenshot, 'data:image/png;base64,screenshot');
 
+  const storageManager = new RecordingManager();
+  storageManager.state = 'recording';
+  storageManager.tabId = 9;
+  storageManager.currentSession = { sessionId: 'storage-session', steps: [{ type: 'click' }, { type: 'click' }] };
+  storageManager._compressScreenshot = async dataUrl => dataUrl;
+  storageManager._waitForScreenshotQuota = async () => {};
+  const saved = [];
+  storageManager._recordingStore = {
+    async save(snapshot, screenshots, replaceScreenshots) {
+      if (screenshots.some(image => image.index === 1)) throw new Error('Quota exceeded');
+      saved.push({ snapshot, screenshots, replaceScreenshots });
+    }
+  };
+  await storageManager._persistState();
+  await storageManager._captureScreenshotForStep(0);
+  await storageManager._captureScreenshotForStep(1);
+  assert.equal(saved.length, 3);
+  assert.equal(saved[0].replaceScreenshots, true);
+  assert.equal(saved[1].replaceScreenshots, false);
+  assert.equal(saved[1].screenshots[0].index, 0);
+  assert.equal(saved[1].snapshot.currentSession.steps[0].screenshot, undefined);
+  assert.equal(saved[2].screenshots.length, 0);
+  assert.equal(saved[2].snapshot.currentSession.steps[0].screenshotOmitted, undefined);
+  assert.equal(saved[2].snapshot.currentSession.steps[1].screenshotOmitted, true);
+  assert.equal(storageManager.currentSession.steps[0].screenshot, 'data:image/png;base64,screenshot');
+
   // Queued work from a discarded session must not capture for a new session.
   screenshotEvents.length = 0;
   const staleTask = screenshotManager._enqueueScreenshotCapture(0);

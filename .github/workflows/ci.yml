@@ -48,3 +48,11 @@ jobs:
 
       - name: Validate extension sources
         run: node scripts/validate.js --quiet
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/smartpages-browser" --no-save --no-package-lock playwright@1.62.0
+          node "$RUNNER_TEMP/smartpages-browser/node_modules/playwright/cli.js" install --with-deps chromium
+
+      - name: Test recording and export in Chromium
+        run: NODE_PATH="$RUNNER_TEMP/smartpages-browser/node_modules" npm run test:browser

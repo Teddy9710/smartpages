@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function loadSidePanelManager() {
+  const common = fs.readFileSync(path.join(__dirname, '..', 'utils', 'common.js'), 'utf8');
   const source = require('./sidepanel-test-source')();
   const sandbox = {
     console,
@@ -40,11 +41,44 @@ function loadSidePanelManager() {
     }
   };
   sandbox.globalThis = sandbox;
+  vm.runInNewContext(common, sandbox);
   vm.runInNewContext(`${source}\nglobalThis.SidePanelManager = SidePanelManager;`, sandbox);
   return sandbox.SidePanelManager;
 }
 
 const SidePanelManager = loadSidePanelManager();
+
+{
+  const manager = Object.create(SidePanelManager.prototype);
+  const gif = '![Demo](data:image/gif;base64,R0lGODlh)';
+  const { text, attachments } = manager._extractGifAttachments(`Start\n\n${gif}\n\nEnd`);
+  assert.doesNotMatch(text, /data:image\/gif/);
+  assert.equal(manager._restoreGifAttachments(text, attachments, 'markdown'), `Start\n\n${gif}\n\nEnd`);
+  assert.match(manager._restoreGifAttachments('Revised text', attachments, 'markdown'), /!\[Demo\]\(data:image\/gif;base64,R0lGODlh\)/);
+}
+
+{
+  const manager = Object.create(SidePanelManager.prototype);
+  manager.session = {
+    pageTitle: 'Report editor',
+    steps: [
+      { type: 'click', action: 'Open the report', screenshot: 'data:image/png;base64,AAAA' },
+      { type: 'input', action: 'Enter the report title' },
+      { type: 'click', action: 'Publish report', screenshot: 'data:image/png;base64,BBBB' }
+    ]
+  };
+  for (const [goal, expectedSection] of [
+    ['user-guide', '## 结果确认'],
+    ['testing', '## 验收标准'],
+    ['bug-report', '## 实际结果']
+  ]) {
+    const prompt = manager._buildGenerationPrompt('', goal, { outputFormat: 'markdown' });
+    assert.ok(prompt.includes(expectedSection), goal);
+    assert.match(prompt, /Open the report[\s\S]*Enter the report title[\s\S]*Publish report/);
+    assert.match(prompt, /只把有录制证据的操作或页面反馈写成已发生的事实/);
+    assert.deepEqual(prompt.match(/^- 截图：.*$/gm), ['- 截图：[截图1]', '- 截图：missing', '- 截图：[截图3]']);
+  }
+}
 
 // The visibility setting belongs to the screenshot selected by the merge.
 for (const [current, next, expectedScreenshot, expectedVisibility] of [
