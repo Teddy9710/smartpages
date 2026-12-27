@@ -112,6 +112,7 @@
         content: String(draft?.content || ''),
         updatedAt: this.now()
       };
+      if (draft?.recordingSessionId) value.recordingSessionId = draft.recordingSessionId;
       await this.storage.set(this.key, value);
       return value;
     }

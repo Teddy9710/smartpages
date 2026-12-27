@@ -1,43 +1,61 @@
 /** Side panel documents behavior. Loaded before sidepanel.js. */
 (globalThis.SmartPagesSidePanelModules ||= []).push(class {
+  _queueLocalDraft(operation) {
+    const next = this._draftOperation.then(operation);
+    this._draftOperation = next.catch(() => {});
+    return next;
+  }
+
   async _saveLocalDraft() {
-    let content = document.getElementById('markdown-editor')?.value || '';
-    if (!content.trim()) return;
+    const content = document.getElementById('markdown-editor')?.value || '';
+    if (!content.trim()) return false;
+    const draft = {
+      id: this.cloudDocumentState.id,
+      revision: this.cloudDocumentState.revision,
+      recordingSessionId: this.draftRecordingSessionId,
+      title: this._extractDocumentTitle(content),
+      format: this._getOutputFormat(),
+      content
+    };
     try {
-      if (this.cloudDocumentState.id) {
-        content = await this.cloudDocuments.dehydrateAssets(content);
-      }
-      await this.localDrafts.save({
-        id: this.cloudDocumentState.id,
-        revision: this.cloudDocumentState.revision,
-        title: this._extractDocumentTitle(content),
-        format: this._getOutputFormat(),
-        content
+      await this._queueLocalDraft(async () => {
+        if (draft.id) draft.content = await this.cloudDocuments.dehydrateAssets(draft.content);
+        await this.localDrafts.save(draft);
       });
+      return true;
     } catch (error) {
       console.warn('[SmartPages:Draft] Failed to save local draft:', error);
+      return false;
     }
   }
 
-  async _restoreLocalDraft() {
+  async _restoreLocalDraft(pendingSession) {
     try {
       const draft = await this.localDrafts.load();
-      if (!draft?.content?.trim()) return;
+      if (!draft?.content?.trim()) return false;
+      const sameSession = !!draft.recordingSessionId && draft.recordingSessionId === pendingSession?.sessionId;
+      const unlinkedDraftIsNewer = !draft.recordingSessionId && draft.updatedAt >= pendingSession?.endTime;
+      if (pendingSession && !sameSession && !unlinkedDraftIsNewer) return false;
       let restoredContent = draft.content;
       if (draft.id && (/smartpages-asset:\/\//.test(restoredContent) || /\/storage\/v1\/object\/sign\//.test(restoredContent))) {
         restoredContent = await this.cloudDocuments.refreshAssetUrls(restoredContent).catch(() => restoredContent);
       }
-      this.showEditor();
+      if (this.currentState !== StateViews.EMPTY) return false;
+      if (sameSession) this.session = pendingSession;
+      this.draftRecordingSessionId = draft.recordingSessionId || null;
       this.config = { ...(this.config || {}), outputFormat: draft.format || 'markdown' };
-      this._setEditorContent(restoredContent);
       this.cloudDocumentState = {
         id: draft.id || null,
         revision: Number(draft.revision) || 0,
         dirty: true
       };
+      this.showEditor();
+      this._setEditorContent(restoredContent, { saveDraft: false });
       this._setCloudSaveStatus(this.language === 'en-US' ? 'Local draft' : '本地草稿', '');
+      return true;
     } catch (error) {
       console.warn('[SmartPages:Draft] Failed to restore local draft:', error);
+      return false;
     }
   }
 
@@ -177,6 +195,7 @@
     if (!content.trim()) return;
     this.documentNavigationStack.push({
       content,
+      recordingSessionId: this.draftRecordingSessionId,
       format: this._getOutputFormat(),
       localDocumentState: { ...this.localDocumentState },
       cloudDocumentState: { ...this.cloudDocumentState }
@@ -193,6 +212,7 @@
     const previous = this.documentNavigationStack.pop();
     if (!previous) return;
     this.config = { ...(this.config || {}), outputFormat: previous.format || 'markdown' };
+    this.draftRecordingSessionId = previous.recordingSessionId || null;
     this.showEditor();
     this._setEditorContent(previous.content || '');
     this.localDocumentState = { fileName: null, dirty: true, ...(previous.localDocumentState || {}) };
@@ -220,6 +240,7 @@
     try {
       const localDocument = await this.localDocuments.getDocument(fileName);
       this._pushCurrentDocumentForNavigation();
+      this.draftRecordingSessionId = null;
       this.config = { ...(this.config || {}), outputFormat: localDocument.format };
       this.cloudDocumentState = { id: null, revision: 0, dirty: true };
       this.showEditor();
@@ -534,6 +555,7 @@
     try {
       const cloudDocument = await this.cloudDocuments.getDocument(id);
       this._pushCurrentDocumentForNavigation();
+      this.draftRecordingSessionId = null;
       this.config = { ...(this.config || {}), outputFormat: cloudDocument.format || 'markdown' };
       this.localDocumentState = { fileName: null, dirty: true };
       this.showEditor();
@@ -553,6 +575,7 @@
       const version = await this.cloudDocuments.getDocumentVersion(versionId);
       const current = await this.cloudDocuments.getDocument(version.document_id);
       this._pushCurrentDocumentForNavigation();
+      this.draftRecordingSessionId = null;
       this.config = { ...(this.config || {}), outputFormat: version.format || 'markdown' };
       this.localDocumentState = { fileName: null, dirty: true };
       this.showEditor();

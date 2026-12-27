@@ -91,7 +91,11 @@
       }
       this._markLocalDocumentDirty();
       this._markCloudDocumentDirty();
-      this._saveDraftDebounced();
+      const saved = await this._saveLocalDraft();
+      if (!saved) {
+        this._showNotification(isEn ? 'GIF inserted, but the draft could not be saved.' : '已插入动图，但草稿保存失败。', 'error');
+      }
+      if (this.gifInsertion !== context || !dialog.open) return;
       dialog.close();
       if (context.range) {
         context.preview.focus();

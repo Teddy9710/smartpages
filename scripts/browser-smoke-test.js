@@ -173,6 +173,23 @@ async function checkRecordingAndExport(context, popup, extensionOrigin) {
   await sidePanel.locator('#insert-gif-file').setInputFiles({ name: 'demo.gif', mimeType: 'image/gif', buffer: animation });
   await sidePanel.locator('#insert-gif-dialog').waitFor({ state: 'hidden' });
   assert.equal((await editor.inputValue()).match(/data:image\/gif;base64,/g)?.length, 2, 'The source editor must insert a selected GIF file.');
+
+  await sidePanel.close();
+  const reopened = await context.newPage();
+  await reopened.goto(`${extensionOrigin}/sidepanel/sidepanel.html`);
+  await reopened.locator('#markdown-preview img[src^="data:image/gif"]').nth(1).waitFor();
+  await reopened.locator('#markdown-preview').getByRole('heading', { name: documentTitle }).waitFor();
+
+  await fixture.bringToFront();
+  const newRecording = await popup.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({ url });
+    const start = await chrome.runtime.sendMessage({ type: 'START_RECORDING', tabId: tab.id });
+    if (!start?.success) return start;
+    return chrome.runtime.sendMessage({ type: 'STOP_RECORDING' });
+  }, fixture.url());
+  assert.equal(newRecording?.success, true, newRecording?.error || 'Could not finish a new recording.');
+  await reopened.reload();
+  await reopened.locator('#btn-generate').waitFor({ state: 'visible' });
 }
 
 async function main() {

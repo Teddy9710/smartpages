@@ -44,6 +44,7 @@ class SidePanelManager {
     this.currentState = StateViews.EMPTY;
     this.stateBeforeDocuments = StateViews.EMPTY;
     this.session = null;
+    this.draftRecordingSessionId = null;
     this.config = null;
     this.originalBeforeOptimization = null;
     this.isGenerating = false;
@@ -54,6 +55,7 @@ class SidePanelManager {
       storage: smartPagesLocalMedia,
       legacyStorage: new ChromeLocalStore()
     });
+    this._draftOperation = Promise.resolve();
     this.localDocuments = new LocalDirectoryDocumentStore();
     this.localDocumentState = { fileName: null, dirty: true };
     this.documentNavigationStack = [];
@@ -99,7 +101,6 @@ class SidePanelManager {
     await this._applyLanguage();
     this._bindEvents();
     await this._checkForPendingSession();
-    if (this.currentState === StateViews.EMPTY) await this._restoreLocalDraft();
   }
 
   // ========================================================================
@@ -339,16 +340,21 @@ class SidePanelManager {
   // ========================================================================
 
   async _checkForPendingSession() {
+    let pendingSession = null;
     try {
       const response = await sendMessage({ type: 'GET_RECORDING_STATE' });
       if (response?.state === 'stopped' && response?.session) {
-        this.session = response.session;
-        this._showDescriptionSelector();
-      } else {
-        this._showEmptyState();
+        pendingSession = response.session;
       }
     } catch (error) {
       console.error('[Scribe:SidePanel] Failed to get recording state:', error);
+    }
+    if (this.currentState !== StateViews.EMPTY || await this._restoreLocalDraft(pendingSession)) return;
+    if (this.currentState !== StateViews.EMPTY) return;
+    if (pendingSession) {
+      this.session = pendingSession;
+      this._showDescriptionSelector();
+    } else {
       this._showEmptyState();
     }
   }
@@ -1011,7 +1017,7 @@ class SidePanelManager {
       this._updatePreview(content);
       this._markLocalDocumentDirty();
       this._markCloudDocumentDirty();
-      this._saveDraftDebounced();
+      if (options.saveDraft !== false) this._saveDraftDebounced();
     }
   }
 
@@ -1410,10 +1416,11 @@ ${markdown}`;
     this._ensureEditorContentFresh();
     this._pushCurrentDocumentForNavigation();
     this.session = null;
+    this.draftRecordingSessionId = null;
     this._updateDocumentBackButton();
     this.localDocumentState = { fileName: null, dirty: true };
     this.cloudDocumentState = { id: null, revision: 0, dirty: true };
-    this.localDrafts.clear().catch(error => console.warn('[SmartPages:Draft] Failed to clear draft:', error));
+    this._queueLocalDraft(() => this.localDrafts.clear()).catch(error => console.warn('[SmartPages:Draft] Failed to clear draft:', error));
     const editor = document.getElementById('markdown-editor');
     if (editor) editor.value = '';
     this._setLocalSaveStatus(this.language === 'en-US' ? 'Not saved locally' : '未保存本地');

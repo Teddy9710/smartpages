@@ -51,9 +51,11 @@
       if (!markdown) throw new ExtensionError('AI没有返回可用的文档内容', 'EMPTY_RESPONSE');
       this.localDocumentState = { fileName: null, dirty: true };
       this.cloudDocumentState = { id: null, revision: 0, dirty: true };
+      this.draftRecordingSessionId = this.session.sessionId || null;
       this.showEditor();
-      this._setEditorContent(this._injectScreenshots(markdown, outputFormat));
+      this._setEditorContent(this._injectScreenshots(markdown, outputFormat), { saveDraft: false });
       this._resetOptimizationState();
+      await this._saveLocalDraft();
       await this._saveGeneratedDocumentToHistory();
       this._autoDownloadGeneratedMarkdown();
       if (await this.localDocuments.hasPermission().catch(() => false)) {
